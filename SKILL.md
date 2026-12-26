@@ -132,6 +132,7 @@ python scripts/gen.py --no-image            # 纯文生图（无参考图）
 
 - `references/setup.md` — 首次安装：koboldcpp、三个模型文件、多线程下载、目录约定
 - `references/troubleshooting.md` — 排障：空图、慢、显存、服务器自己退出、progressive JPEG、缓存
+- `references/colab.md` — 在 Google Colab T4 上跑同一套（云端部署全流程 + 实测速度对比）
 - `config.example.json` — 路径配置模板（拷成 `config.json` 生效）
 - `examples/prompt.example.json` / `examples/prompt.example.txt` — 提示词文件模板（已脱敏）
 
