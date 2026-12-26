@@ -2,6 +2,19 @@
 
 ## 1. 目录结构
 
+脚本侧（**放在任意目录都行，路径跟着脚本走**）：
+
+```
+<任意目录>/koboldcpp-flux2-i2i-t2i/
+├── gen.py            出图脚本
+├── config.json       可选，自定义路径
+├── prompt.json       提示词（JSON 或纯文本）
+├── input/            输入图
+└── output/           产物
+```
+
+模型侧（独立于脚本目录，默认在 C 盘，可改）：
+
 ```
 C:\AI\koboldcpp-models\
 ├── koboldcpp.exe                 运行程序（约 660MB，自带 CUDA 运行库）
@@ -11,7 +24,7 @@ C:\AI\koboldcpp-models\
     └── flux2vae.safetensors                   321MB   VAE
 ```
 
-`D:\tools\` 放脚本，`D:\private\` 放提示词与输入图，`D:\output\` 收产物。
+模型路径不同就用 `scripts/start_server.py --root <目录> --model-dir <模型目录>` 指定，脚本侧的提示词/输入图/产物则始终跟着 `gen.py` 所在目录走。
 
 ## 2. Python 依赖
 
