@@ -9,7 +9,13 @@
 
 ## 安装（不会踩路径坑）
 
-把 `gen.py` 放到**任意目录**即可，脚本以「自己所在目录」为基准找提示词、输入图、输出目录，不绑定任何盘符。
+把 `gen.py` 放到**任意目录**即可。默认路径是**唯一的**，全部以 `gen.py` 所在目录为基准（相对路径）：
+
+| 东西 | 默认位置（相对 gen.py） |
+| --- | --- |
+| 提示词 | `prompt.json` |
+| 输入图 | `input/`（没有这个目录就用同级目录） |
+| 产物 | `output/`（不存在会自动创建） |
 
 推荐零配置布局：
 
@@ -19,26 +25,42 @@
 ├── config.json       ← 可选：自定义路径（模板见 config.example.json）
 ├── prompt.json       ← 提示词（JSON 或纯文本都行）
 ├── input/            ← 输入图（也可把图片直接放在本目录）
-└── output/           ← 产物（不存在会自动创建）
+└── output/           ← 产物
 ```
 
 ### 三个文件放哪（照着放就不会找不到）
 
 | 要放的东西 | 推荐位置 | 说明 |
 | --- | --- | --- |
-| 提示词 | 脚本同级 `prompt.json` | 纯文本内容也支持，整份当 prompt 用 |
+| 提示词 | 与 gen.py 同级的 `prompt.json` | 纯文本内容也支持，整份当 prompt 用 |
 | 输入图 | `input/` 目录 | 也可以直接放脚本同级目录，脚本自动取最新一张 |
 | 产物 | `output/` 目录 | 不存在会自动创建 |
 
-放别处也行，三种方式任选：
+### 想放到别处（三种方式任选）
 
 ```bash
-python gen.py --prompt-file /path/to/prompt.json   # 命令行指定
-export FLUX2_PROMPT_FILE=/path/to/prompt.json      # 环境变量
-# 或在脚本同级的 config.json 里写 prompt_file / input_dir / out_dir
+python gen.py --prompt-file /path/to/prompt.json   # 1. 命令行指定
+export FLUX2_PROMPT_FILE=/path/to/prompt.json      # 2. 环境变量
+# 3. 在脚本同级的 config.json 里写 prompt_file / input_dir / out_dir
 ```
 
-**路径优先级**：命令行参数 > 环境变量(`FLUX2_*`) > `config.json` > 脚本同级 > 旧版默认(`D:\private\prompt.json`、`D:\output`)
+优先级：命令行 > 环境变量(`FLUX2_*`) > `config.json` > 默认（同级的相对路径）。
+
+随时查当前实际生效的路径：
+
+```bash
+python gen.py --show-paths
+```
+
+```
+基准目录 : C:\tools\koboldcpp-flux2-i2i-t2i
+提示词   : C:\tools\koboldcpp-flux2-i2i-t2i\prompt.json (存在)
+输入目录 : C:\tools\koboldcpp-flux2-i2i-t2i\input
+出图目录 : C:\tools\koboldcpp-flux2-i2i-t2i\output
+服务器   : http://127.0.0.1:5001
+```
+
+提示词文件缺失时会直接打印三种做法与实际查找路径（不含提示词内容），不会只丢一句 "FileNotFoundError"。
 
 `config.json`（与脚本同级）键名：
 
@@ -96,6 +118,7 @@ python scripts/gen.py a.png b.png      # 多参考图
 python scripts/gen.py --no-image       # 纯文生图
 python scripts/gen.py --size 768x1024  # 指定输出尺寸
 python scripts/gen.py --seed 42        # 固定种子复现
+python scripts/gen.py --show-paths     # 只打印路径，不出图
 ```
 
 提示词文件（`prompt.json`）两种写法都支持：
@@ -114,7 +137,7 @@ python scripts/gen.py --seed 42        # 固定种子复现
 2. KoboldCpp 没有 img2img 端点，参考图必须走 `extra_images`。
 3. 输入图会先被转成 PNG——KoboldCpp 解不了 progressive JPEG，直接喂会返回空图。
 4. `cfg_scale` 固定 1.0（4 步蒸馏模型，调高会糊）。
-5. 失败时脚本只输出错误类型，不打印提示词内容。
+5. 除路径类错误外，失败时只输出错误类型，不打印提示词内容。
 
 ## License
 

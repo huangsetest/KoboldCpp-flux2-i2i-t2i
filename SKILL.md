@@ -31,9 +31,20 @@ agent_created: true
 
 **需要主动提醒用户的三件事**：
 
-1. **提示词文件放哪**：最省事是放在**脚本同级目录**，文件名 `prompt.json`（纯文本内容也支持）。放别处就把它拷过去，或用 `--prompt-file` 指定，或在 `config.json` 里写 `prompt_file`。
+1. **提示词文件放哪**：最省事是放在**与 gen.py 同级的目录**，文件名 `prompt.json`（相对路径 `prompt.json` 即可，不用写绝对路径）。纯文本内容也支持。
 2. **输入图放哪**：`input/` 目录，或直接放在脚本同级目录（脚本会自动取最新的一张）。也可以运行时直接传图片路径：`python gen.py "C:\path\to\img.png"`。
-3. **产物去哪**：默认落在脚本同级的 `output/`（不存在会自动创建）；旧版布局则继续用 `D:\output`。
+3. **产物去哪**：默认落在脚本同级的 `output/`（不存在会自动创建）。
+
+**默认路径是唯一的**，不存在"到处找"的问题：
+
+| 东西 | 默认位置（相对 gen.py） |
+| --- | --- |
+| 提示词 | `prompt.json` |
+| 输入图 | `input/`（没有这个目录就用同级目录） |
+| 产物 | `output/` |
+
+**只有显式指定才会改路径**，优先级：命令行参数 > 环境变量(`FLUX2_*`) > `config.json`。
+随时用 `python gen.py --show-paths` 打印当前实际生效的路径（含提示词文件是否存在）。
 
 `config.json`（与脚本同级）可覆盖以上全部，键名：
 
@@ -47,8 +58,6 @@ agent_created: true
 ```
 
 相对路径按**脚本所在目录**解析；也可以写绝对路径指向任意位置。环境变量 `FLUX2_PROMPT_FILE` / `FLUX2_INPUT_DIR` / `FLUX2_OUT_DIR` 优先级介于命令行与 config.json 之间。
-
-**路径优先级**：命令行参数 > 环境变量 > `config.json` > 脚本同级（prompt.json / input/ / output/）> 旧版默认（`D:\private\prompt.json`、`D:\output`）。
 
 ## 硬约束
 
@@ -102,14 +111,15 @@ python scripts/gen.py --no-image            # 纯文生图（无参考图）
 
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
-| `--prompt-file` | 脚本同级 `prompt.json` | 提示词文件路径 |
-| `--input-dir` | 脚本同级 `input/` | 自动查找输入图的目录 |
-| `--out-dir` | 脚本同级 `output/` | 出图目录 |
+| `--prompt-file` | 同级 `prompt.json` | 提示词文件路径 |
+| `--input-dir` | 同级 `input/` | 自动查找输入图的目录 |
+| `--out-dir` | 同级 `output/` | 出图目录 |
 | `--server` | `http://127.0.0.1:5001` | KoboldCpp 地址 |
 | `--steps` | 4 | 采样步数（klein 用 4） |
 | `--size` | 跟随输入图 | `宽x高`，如 `768x1024` |
 | `--seed` | 随机 | 固定种子可复现同一结果 |
 | `--no-image` | 关 | 纯文生图 |
+| `--show-paths` | 关 | 打印实际生效的路径后退出（排查路径用） |
 
 ## 行为要点
 

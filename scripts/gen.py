@@ -17,7 +17,9 @@
     ├── input/            输入图（也可把图片直接放在本目录）
     └── output/           产物
 
-路径优先级：命令行参数 > 环境变量(FLUX2_*) > config.json > 脚本同级 > 旧版默认(D:\\private, D:\\output)
+默认路径是唯一的：提示词 = gen.py 同级的 prompt.json，输入 = 同级 input/，产物 = 同级 output/。
+只有显式指定才会改路径——命令行 > 环境变量(FLUX2_*) > config.json。
+用 --show-paths 可打印当前实际使用的路径。
 
 参考图通过 KoboldCpp 的 A1111 兼容端点 /sdapi/v1/txt2img 的 extra_images 字段传入。
 只在 stdout 打印出图路径，失败时只打印错误类型（不泄露提示词内容）。
@@ -36,9 +38,11 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 # 基准目录：脚本在 skill 的 scripts/ 下时用 skill 根目录，否则用脚本所在目录
 BASE_DIR = _HERE.parent if (_HERE.parent / "SKILL.md").is_file() else _HERE
-LEGACY_PROMPT = Path(r"D:\private\prompt.json")
-LEGACY_INPUT = Path(r"D:\private")
-LEGACY_OUT = Path(r"D:\output")
+
+# 默认提示词文件 = gen.py 同级的 prompt.json（相对路径，永远唯一确定）
+PROMPT_FILE = BASE_DIR / "prompt.json"
+INPUT_DIR = BASE_DIR / "input"
+OUT_DIR = BASE_DIR / "output"
 DEFAULT_SERVER = "http://127.0.0.1:5001"
 IMG_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 DEFAULT_STEPS = 4
@@ -46,6 +50,10 @@ DEFAULT_CFG = 1.0
 MAX_SIDE = 1024
 MIN_SIDE = 256
 ALIGN = 16
+
+
+class PathError(Exception):
+    """路径/配置类错误。消息只含路径与用法，不含提示词内容，可安全打印。"""
 
 
 def strip_text(png: bytes) -> bytes:
@@ -95,32 +103,24 @@ def as_path(value, base: Path) -> Path:
 
 
 def resolve_prompt_file(args) -> Path:
-    """按优先级找提示词文件，找不到就抛出带安装指引的错误。"""
+    """解析提示词文件。
+
+    默认唯一：gen.py 同级的 prompt.json（相对路径）。
+    只有显式指定才会改用别的位置——命令行 > 环境变量 > config.json。
+    """
     cfg = load_config()
-    candidates = []
     if args.prompt_file:
-        candidates.append(Path(args.prompt_file))
+        p = Path(args.prompt_file)
+        return p
     if os.environ.get("FLUX2_PROMPT_FILE"):
-        candidates.append(Path(os.environ["FLUX2_PROMPT_FILE"]))
+        return Path(os.environ["FLUX2_PROMPT_FILE"])
     if cfg.get("prompt_file"):
-        candidates.append(as_path(cfg["prompt_file"], BASE_DIR))
-    candidates += [
-        BASE_DIR / "prompt.json",
-        Path.cwd() / "prompt.json",
-        LEGACY_PROMPT,
-    ]
-    for c in candidates:
-        if c.is_file():
-            return c
-    raise FileNotFoundError(
-        "prompt file not found. Put prompt.json next to gen.py, or set prompt_file "
-        f"in {BASE_DIR / 'config.json'}, or pass --prompt-file. Looked in: "
-        + ", ".join(str(c) for c in candidates)
-    )
+        return as_path(cfg["prompt_file"], BASE_DIR)
+    return PROMPT_FILE
 
 
-def resolve_input_dir(args) -> Path | None:
-    """输入图目录：命令行 > 环境变量 > config.json > 脚本同级 input/ > 脚本同级 > 旧版目录。"""
+def resolve_input_dir(args) -> Path:
+    """解析输入图目录。默认 gen.py 同级的 input/（没有则用同级目录本身）。"""
     cfg = load_config()
     if args.input_dir:
         return Path(args.input_dir)
@@ -128,18 +128,13 @@ def resolve_input_dir(args) -> Path | None:
         return Path(os.environ["FLUX2_INPUT_DIR"])
     if cfg.get("input_dir"):
         return as_path(cfg["input_dir"], BASE_DIR)
-    if (BASE_DIR / "input").is_dir():
-        return BASE_DIR / "input"
-    if any(p.is_file() and p.suffix.lower() in IMG_EXT for p in BASE_DIR.iterdir()
-           if p.is_file()):
-        return BASE_DIR
-    if LEGACY_INPUT.is_dir():
-        return LEGACY_INPUT
-    return None
+    if INPUT_DIR.is_dir():
+        return INPUT_DIR
+    return BASE_DIR
 
 
 def resolve_out_dir(args) -> Path:
-    """出图目录：命令行 > 环境变量 > config.json > 脚本同级 output/ > 旧版 D:\\output。"""
+    """解析出图目录。默认 gen.py 同级的 output/。"""
     cfg = load_config()
     if args.out_dir:
         return Path(args.out_dir)
@@ -147,11 +142,7 @@ def resolve_out_dir(args) -> Path:
         return Path(os.environ["FLUX2_OUT_DIR"])
     if cfg.get("out_dir"):
         return as_path(cfg["out_dir"], BASE_DIR)
-    if (BASE_DIR / "output").is_dir():
-        return BASE_DIR / "output"
-    if LEGACY_OUT.is_dir():
-        return LEGACY_OUT
-    return BASE_DIR / "output"
+    return OUT_DIR
 
 
 def find_input(input_dir: Path | None) -> Path | None:
@@ -218,6 +209,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--size", default=None, help="宽x高，如 768x1024")
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--no-image", action="store_true", help="纯文生图，不用参考图")
+    p.add_argument("--show-paths", action="store_true", help="打印实际使用的路径后退出")
     return p.parse_args(argv)
 
 
@@ -225,6 +217,26 @@ def main(argv: list[str]) -> None:
     args = parse_args(argv)
 
     prompt_file = resolve_prompt_file(args)
+    input_dir = resolve_input_dir(args)
+    out_dir = resolve_out_dir(args)
+
+    if args.show_paths:
+        print(f"基准目录 : {BASE_DIR}")
+        print(f"提示词   : {prompt_file} {'(存在)' if prompt_file.is_file() else '(缺失!)'}")
+        print(f"输入目录 : {input_dir}")
+        print(f"出图目录 : {out_dir}")
+        print(f"服务器   : {args.server}")
+        return
+
+    if not prompt_file.is_file():
+        raise PathError(
+            f"提示词文件不存在: {prompt_file}\n"
+            f"  做法一：把提示词存成 {BASE_DIR / 'prompt.json'}（与 gen.py 同级的相对路径，最省事）\n"
+            f"  做法二：在 {BASE_DIR / 'config.json'} 里写 prompt_file 指向它\n"
+            f"  做法三：命令行加 --prompt-file <路径>\n"
+            f"  查当前解析到的路径：加 --show-paths"
+        )
+
     data = load_prompt(prompt_file.read_text(encoding="utf-8-sig"))
     prompt = data.get("prompt", "")
     if not prompt:
@@ -232,7 +244,7 @@ def main(argv: list[str]) -> None:
 
     sources = [Path(x) for x in args.images]
     if not sources and not args.no_image:
-        auto = find_input(resolve_input_dir(args))
+        auto = find_input(input_dir)
         if auto:
             sources = [auto]
 
@@ -300,7 +312,11 @@ def main(argv: list[str]) -> None:
 if __name__ == "__main__":
     try:
         main(sys.argv[1:])
+    except PathError as e:
+        # 路径/用法类错误：只含路径与做法，不含提示词内容，可安全打印
+        print("ERROR:", e)
+        sys.exit(1)
     except Exception as e:
-        # 只报错误类型，不输出任何内容，防止带出提示词
+        # 其他错误只报类型，不输出任何内容，防止带出提示词
         print("ERROR:", type(e).__name__)
         sys.exit(1)
