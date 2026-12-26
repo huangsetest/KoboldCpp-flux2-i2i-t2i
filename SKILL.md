@@ -1,18 +1,54 @@
 ---
-name: flux2-image-gen
-description: 用本地 KoboldCpp + FLUX.2 klein 4B 做文生图与参考图编辑（换衣、换脸、风格迁移、换背景）。一张输入图 + 一个提示词文件即可生成新图，全程离线不出本机。This skill should be used when the user asks to generate an image from a reference picture, swap clothing or faces, restyle a photo, or run FLUX.2 / klein / KoboldCpp image generation on the local machine.
+name: koboldcpp-flux2-i2i-t2i
+description: KoboldCpp flux2 i2i t2i — 用本地 KoboldCpp + FLUX.2 klein 4B 做参考图编辑(i2i：换衣、换脸、换背景、改风格)与文生图(t2i)。一张输入图 + 一个提示词文件即可生成新图，全程离线不出本机。This skill should be used when the user asks to generate an image from a reference picture, swap clothing or faces, restyle a photo, or run FLUX.2 / klein / KoboldCpp image generation on the local machine.
 agent_created: true
 ---
 
-# FLUX.2 参考图生成（本地 KoboldCpp）
+# KoboldCpp flux2 i2i t2i（FLUX.2 参考图生成 / 文生图）
 
-用 **FLUX.2 klein 4B（GGUF Q3_K_M）** 在本地跑文生图与「参考图编辑」。核心是「一张输入图 + 一个提示词文件 → 一张新图」，脚本一键完成。
+用 **FLUX.2 klein 4B（GGUF Q3_K_M）** 在本地跑文生图(t2i)与「参考图编辑」(i2i)。核心是「一张输入图 + 一个提示词文件 → 一张新图」，脚本一键完成。
 
 ## 何时使用
 
 - 用户给出图片路径，要求按提示词重新生成 / 换衣服 / 换脸 / 换背景 / 改风格
 - 用户要求用 FLUX.2、klein、KoboldCpp 出图
 - 需要批量出图并统一提示词与尺寸
+
+## 安装与路径（首次使用务必先跟用户确认这三点）
+
+**脚本放哪都行，不绑定任何盘符。** 脚本以「自己所在目录」为基准找提示词、输入图和输出目录。
+
+推荐布局（零配置，拷过去就能跑）：
+
+```
+<任意目录>/koboldcpp-flux2-i2i-t2i/
+├── gen.py            ← 出图脚本（scripts/gen.py 拷到这里，或直接跑 scripts/gen.py）
+├── config.json       ← 可选：自定义路径（模板见 config.example.json）
+├── prompt.json       ← 提示词（JSON 或纯文本都行）
+├── input/            ← 输入图（也可以把图片直接放在本目录）
+└── output/           ← 产物
+```
+
+**需要主动提醒用户的三件事**：
+
+1. **提示词文件放哪**：最省事是放在**脚本同级目录**，文件名 `prompt.json`（纯文本内容也支持）。放别处就把它拷过去，或用 `--prompt-file` 指定，或在 `config.json` 里写 `prompt_file`。
+2. **输入图放哪**：`input/` 目录，或直接放在脚本同级目录（脚本会自动取最新的一张）。也可以运行时直接传图片路径：`python gen.py "C:\path\to\img.png"`。
+3. **产物去哪**：默认落在脚本同级的 `output/`（不存在会自动创建）；旧版布局则继续用 `D:\output`。
+
+`config.json`（与脚本同级）可覆盖以上全部，键名：
+
+```json
+{
+  "prompt_file": "prompt.json",
+  "input_dir": "input",
+  "out_dir": "output",
+  "server": "http://127.0.0.1:5001"
+}
+```
+
+相对路径按**脚本所在目录**解析；也可以写绝对路径指向任意位置。环境变量 `FLUX2_PROMPT_FILE` / `FLUX2_INPUT_DIR` / `FLUX2_OUT_DIR` 优先级介于命令行与 config.json 之间。
+
+**路径优先级**：命令行参数 > 环境变量 > `config.json` > 脚本同级（prompt.json / input/ / output/）> 旧版默认（`D:\private\prompt.json`、`D:\output`）。
 
 ## 硬约束
 
@@ -41,8 +77,8 @@ python scripts/start_server.py
 
 ### 第 3 步：准备输入
 
-- 输入图：放到输入目录（默认 `D:\private`），任意 jpg/png 名字均可
-- 提示词：写进提示词文件（默认 `D:\private\prompt.json`）
+- 输入图：放到 `input/` 目录（或脚本同级目录），任意 jpg/png 名字均可
+- 提示词：写进脚本同级的 `prompt.json`
 
 提示词文件两种写法都支持：
 
@@ -50,13 +86,13 @@ python scripts/start_server.py
 {"prompt": "把人换成夜晚霓虹街头的赛博风格", "negative_prompt": "", "steps": 4, "seed": 42}
 ```
 
-或者直接写纯文本（整份内容当 prompt）。`width` / `height` / `steps` / `seed` / `cfg_scale` / `negative_prompt` 均可省略——省略尺寸时按输入图比例自动推算，`seed` 省略则每次随机。
+或者直接写纯文本（整份内容当 prompt，见 `examples/prompt.example.txt`）。`width` / `height` / `steps` / `seed` / `cfg_scale` / `negative_prompt` 均可省略——省略尺寸时按输入图比例自动推算，`seed` 省略则每次随机。
 
 ### 第 4 步：出图
 
 ```bash
 python scripts/gen.py                      # 自动取输入目录里最新的图
-python scripts/gen.py <图片路径>            # 指定输入图
+python scripts/gen.py <图片路径>            # 指定输入图（可多张）
 python scripts/gen.py --no-image            # 纯文生图（无参考图）
 ```
 
@@ -66,9 +102,9 @@ python scripts/gen.py --no-image            # 纯文生图（无参考图）
 
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
-| `--prompt-file` | `D:\private\prompt.json` | 提示词文件路径 |
-| `--input-dir` | `D:\private` | 自动查找输入图的目录 |
-| `--out-dir` | `D:\output` | 出图目录 |
+| `--prompt-file` | 脚本同级 `prompt.json` | 提示词文件路径 |
+| `--input-dir` | 脚本同级 `input/` | 自动查找输入图的目录 |
+| `--out-dir` | 脚本同级 `output/` | 出图目录 |
 | `--server` | `http://127.0.0.1:5001` | KoboldCpp 地址 |
 | `--steps` | 4 | 采样步数（klein 用 4） |
 | `--size` | 跟随输入图 | `宽x高`，如 `768x1024` |
@@ -86,14 +122,20 @@ python scripts/gen.py --no-image            # 纯文生图（无参考图）
 
 - `references/setup.md` — 首次安装：koboldcpp、三个模型文件、多线程下载、目录约定
 - `references/troubleshooting.md` — 排障：空图、慢、显存、服务器自己退出、progressive JPEG、缓存
-- `assets/prompt.example.json` — 提示词文件模板
+- `config.example.json` — 路径配置模板（拷成 `config.json` 生效）
+- `examples/prompt.example.json` / `examples/prompt.example.txt` — 提示词文件模板（已脱敏）
 
-## 目录约定（默认，可改）
+## 目录约定
+
+脚本、提示词、输入图、产物都**跟着脚本所在目录走**：
 
 ```
-D:\tools\gen.py          出图脚本
-D:\private\prompt.json   提示词
-D:\private\*.jpg|png     输入图
-D:\output\*.png          产物
-C:\AI\koboldcpp-models\  koboldcpp.exe + zimage\ 模型文件
+<脚本所在目录>/
+├── gen.py            出图脚本
+├── config.json       可选，路径配置
+├── prompt.json       提示词
+├── input/            输入图
+└── output/           产物
 ```
+
+模型与运行时在别处（默认 `C:\AI\koboldcpp-models\`：`koboldcpp.exe` + `zimage\` 模型目录），改路径用 `scripts/start_server.py` 的 `--root` / `--model-dir` 参数。

@@ -1,11 +1,23 @@
 #!/usr/bin/env python
-"""FLUX.2 klein 参考图生成 / 文生图。
+"""KoboldCpp flux2 i2i t2i — 参考图生成(i2i) / 文生图(t2i)。
 
 用法:
-    python gen.py                            # 自动取输入目录里最新的一张图
+    python gen.py                            # 用「脚本所在目录」的零配置布局
     python gen.py <图片路径> [<图片2> ...]     # 指定一张或多张参考图
     python gen.py --no-image                 # 纯文生图
-    python gen.py --prompt-file D:\\private\\prompt.json --out-dir D:\\output
+    python gen.py --prompt-file <路径>        # 手动指定提示词文件
+    python gen.py --input-dir <目录>          # 手动指定输入图目录
+    python gen.py --out-dir <目录>            # 手动指定出图目录
+
+零配置布局（把本脚本放在任意目录即可，整套都跟着走）：
+    <脚本所在目录>/
+    ├── gen.py            本脚本
+    ├── config.json       可选，自定义路径（见 config.example.json）
+    ├── prompt.json       提示词（JSON 或纯文本）
+    ├── input/            输入图（也可把图片直接放在本目录）
+    └── output/           产物
+
+路径优先级：命令行参数 > 环境变量(FLUX2_*) > config.json > 脚本同级 > 旧版默认(D:\\private, D:\\output)
 
 参考图通过 KoboldCpp 的 A1111 兼容端点 /sdapi/v1/txt2img 的 extra_images 字段传入。
 只在 stdout 打印出图路径，失败时只打印错误类型（不泄露提示词内容）。
@@ -14,15 +26,19 @@ import argparse
 import base64
 import io
 import json
+import os
 import struct
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
-DEFAULT_PROMPT_FILE = Path(r"D:\private\prompt.json")
-DEFAULT_INPUT_DIR = Path(r"D:\private")
-DEFAULT_OUT_DIR = Path(r"D:\output")
+_HERE = Path(__file__).resolve().parent
+# 基准目录：脚本在 skill 的 scripts/ 下时用 skill 根目录，否则用脚本所在目录
+BASE_DIR = _HERE.parent if (_HERE.parent / "SKILL.md").is_file() else _HERE
+LEGACY_PROMPT = Path(r"D:\private\prompt.json")
+LEGACY_INPUT = Path(r"D:\private")
+LEGACY_OUT = Path(r"D:\output")
 DEFAULT_SERVER = "http://127.0.0.1:5001"
 IMG_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 DEFAULT_STEPS = 4
@@ -60,9 +76,87 @@ def load_prompt(text: str) -> dict:
     return {"prompt": text}
 
 
-def find_input(input_dir: Path) -> Path | None:
-    """取输入目录里最新的一张图。"""
-    if not input_dir.is_dir():
+def load_config() -> dict:
+    """读取脚本同级的 config.json（不存在或格式错误都忽略）。"""
+    p = BASE_DIR / "config.json"
+    if not p.is_file():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def as_path(value, base: Path) -> Path:
+    """配置里的相对路径按脚本所在目录解析。"""
+    p = Path(str(value)).expanduser()
+    return p if p.is_absolute() else (base / p)
+
+
+def resolve_prompt_file(args) -> Path:
+    """按优先级找提示词文件，找不到就抛出带安装指引的错误。"""
+    cfg = load_config()
+    candidates = []
+    if args.prompt_file:
+        candidates.append(Path(args.prompt_file))
+    if os.environ.get("FLUX2_PROMPT_FILE"):
+        candidates.append(Path(os.environ["FLUX2_PROMPT_FILE"]))
+    if cfg.get("prompt_file"):
+        candidates.append(as_path(cfg["prompt_file"], BASE_DIR))
+    candidates += [
+        BASE_DIR / "prompt.json",
+        Path.cwd() / "prompt.json",
+        LEGACY_PROMPT,
+    ]
+    for c in candidates:
+        if c.is_file():
+            return c
+    raise FileNotFoundError(
+        "prompt file not found. Put prompt.json next to gen.py, or set prompt_file "
+        f"in {BASE_DIR / 'config.json'}, or pass --prompt-file. Looked in: "
+        + ", ".join(str(c) for c in candidates)
+    )
+
+
+def resolve_input_dir(args) -> Path | None:
+    """输入图目录：命令行 > 环境变量 > config.json > 脚本同级 input/ > 脚本同级 > 旧版目录。"""
+    cfg = load_config()
+    if args.input_dir:
+        return Path(args.input_dir)
+    if os.environ.get("FLUX2_INPUT_DIR"):
+        return Path(os.environ["FLUX2_INPUT_DIR"])
+    if cfg.get("input_dir"):
+        return as_path(cfg["input_dir"], BASE_DIR)
+    if (BASE_DIR / "input").is_dir():
+        return BASE_DIR / "input"
+    if any(p.is_file() and p.suffix.lower() in IMG_EXT for p in BASE_DIR.iterdir()
+           if p.is_file()):
+        return BASE_DIR
+    if LEGACY_INPUT.is_dir():
+        return LEGACY_INPUT
+    return None
+
+
+def resolve_out_dir(args) -> Path:
+    """出图目录：命令行 > 环境变量 > config.json > 脚本同级 output/ > 旧版 D:\\output。"""
+    cfg = load_config()
+    if args.out_dir:
+        return Path(args.out_dir)
+    if os.environ.get("FLUX2_OUT_DIR"):
+        return Path(os.environ["FLUX2_OUT_DIR"])
+    if cfg.get("out_dir"):
+        return as_path(cfg["out_dir"], BASE_DIR)
+    if (BASE_DIR / "output").is_dir():
+        return BASE_DIR / "output"
+    if LEGACY_OUT.is_dir():
+        return LEGACY_OUT
+    return BASE_DIR / "output"
+
+
+def find_input(input_dir: Path | None) -> Path | None:
+    """取目录里最新的一张图。"""
+    if not input_dir or not input_dir.is_dir():
         return None
     pics = [p for p in input_dir.iterdir()
             if p.is_file() and p.suffix.lower() in IMG_EXT]
@@ -114,11 +208,11 @@ def check_model(server: str) -> None:
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="FLUX.2 klein 参考图生成 / 文生图")
+    p = argparse.ArgumentParser(description="KoboldCpp flux2 i2i t2i")
     p.add_argument("images", nargs="*", help="参考图路径（可多张）")
-    p.add_argument("--prompt-file", default=str(DEFAULT_PROMPT_FILE))
-    p.add_argument("--input-dir", default=str(DEFAULT_INPUT_DIR))
-    p.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR))
+    p.add_argument("--prompt-file", default=None, help="提示词文件路径")
+    p.add_argument("--input-dir", default=None, help="输入图目录")
+    p.add_argument("--out-dir", default=None, help="出图目录")
     p.add_argument("--server", default=DEFAULT_SERVER)
     p.add_argument("--steps", type=int, default=None)
     p.add_argument("--size", default=None, help="宽x高，如 768x1024")
@@ -130,14 +224,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 def main(argv: list[str]) -> None:
     args = parse_args(argv)
 
-    data = load_prompt(Path(args.prompt_file).read_text(encoding="utf-8-sig"))
+    prompt_file = resolve_prompt_file(args)
+    data = load_prompt(prompt_file.read_text(encoding="utf-8-sig"))
     prompt = data.get("prompt", "")
     if not prompt:
         raise ValueError("no prompt in prompt file")
 
     sources = [Path(x) for x in args.images]
     if not sources and not args.no_image:
-        auto = find_input(Path(args.input_dir))
+        auto = find_input(resolve_input_dir(args))
         if auto:
             sources = [auto]
 
@@ -195,7 +290,7 @@ def main(argv: list[str]) -> None:
         raise RuntimeError("server returned empty image")
     image = base64.b64decode(images[0])
 
-    out_dir = Path(args.out_dir)
+    out_dir = resolve_out_dir(args)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{int(time.time())}.png"
     path.write_bytes(strip_text(image))

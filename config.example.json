@@ -1,0 +1,6 @@
+{
+  "prompt_file": "prompt.json",
+  "input_dir": "input",
+  "out_dir": "output",
+  "server": "http://127.0.0.1:5001"
+}
