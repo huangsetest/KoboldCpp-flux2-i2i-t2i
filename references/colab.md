@@ -13,6 +13,14 @@ colab --auth=adc whoami                 # 需要 gcloud ADC 凭据
 
 ## 完整流程
 
+> 💡 `scripts/colab_job.py` 是**一键脚本**：在 Colab 上跑一遍就完成「下载运行时与模型 → 起服务 → 跑 `gen.py` 出图 → 列出产物」，不用手动拼步骤。
+>
+> ```bash
+> colab --auth=adc upload ./scripts/colab_job.py /content/colab_job.py -s flux
+> colab --auth=adc ssh -s flux -- "cd /content && (nohup python colab_job.py > /content/job.log 2>&1 &)"
+> # 轮询 /content/job.log 看到 JOB_DONE
+> ```
+
 ### 1. 建 T4 会话
 
 ```bash
