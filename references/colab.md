@@ -106,3 +106,45 @@ colab --auth=adc stop -s flux        # 必须 stop，空闲实例照样烧计算
 | `colab --auth=adc` 报 401 | OAuth2 模式带 `token_usage=remote`，Google 只发基础 scope | 自建 PKCE（scope 含 `cloud-platform` + `colaboratory`），同意页必须点 **"Select all"**，否则仍只有基础 scope |
 | 授权时反复要求手机确认 | Google 账号级 2FA | 该账号一旦在设备上确认过一次，之后就免验证 |
 | `exec` 30 秒就超时 | 默认超时 | 加 `--timeout 900` |
+
+
+## ⚡ 最重要的一条：文本编码器必须上 GPU（--sdclipdevice main）
+
+KoboldCpp 的 SD 模式里，**文本编码器（sdllm = Qwen3 GGUF）默认跑在 CPU 上**，
+每次请求都要花 **~120 秒**做提示词编码（除非 prompt 完全相同才命中缓存）。
+这才是"每格 131 秒"的真凶——不是 token 数，不是显存，不是 attention。
+
+**启动参数必须加**（KoboldCpp v1.127.1+）：
+
+```bash
+--sdclipdevice main     # 文本编码器上主 GPU；多卡可填编号（0/1…）；CPU 为默认
+```
+
+- 旧版本（只有 `--sdclipgpu` 开关）写 `--sdclipgpu --sdclipdevice 0`；
+  拿不准就 `koboldcpp --help | grep sdclip`，或直接升级。
+- 图形界面：Image Gen 页把 CLIP 的设备从 CPU 改成 GPU。
+- `start_server.py` 已自动探测版本：新版传 `--sdclipdevice main`，旧版回退 `--sdclipgpu --sdclipdevice 0`。
+
+实测（T4, FLUX.2 klein Q4_K_M）：
+
+| 项目 | 文本编码器在 CPU | 在 GPU（--sdclipdevice main） |
+| --- | --- | --- |
+| 参考脸 512² | 269 s / 128 s | **4.5 s** |
+| 16 格 i2i 每格 | 131 s | **10.4 s** |
+| 全套 16 格 + 拼图 | ~35 min | **198 s（3.3 min）** |
+| 显存占用 | 2.75 GB | 5.02 GB |
+
+验证方法：看启动日志配置里 `sdclipdevice=main`（或 `nvidia-smi` 显存涨了 ~2.3GB）。
+
+### 显存不够怎么办（6GB 卡）
+
+Qwen3-4B Q4 量化约 2.5–3 GB，加上生图模型 6GB 卡可能装不下，按需加：
+
+| 手段 | 参数 | 说明 |
+| --- | --- | --- |
+| 生图权重平时放内存 | `--sdoffloadcpu` | 用时才搬进显存（6GB 卡标配） |
+| VAE 留在 CPU | `--sdvaedevice CPU` | 省 ~0.3GB 显存 |
+| 换更小量化 | 编码器/生图模型都换 Q3/Q4_K_S | 显存最紧时的根本解 |
+| 限显存上限 | `--sdvramlimit 4500` | 防 OOM，超出部分自动回退 CPU |
+
+> 同理适用于本机 RTX 2060 6GB：加上 `--sdclipdevice main` 后每张图省掉 ~20 秒 CPU 编码。
