@@ -72,6 +72,7 @@ if not ready():
            "--sdllm", f"{W}/Qwen3-4B-Instruct-2507-Q4_K_S.gguf",
            "--sdvae", f"{W}/flux2vae.safetensors",
            "--sdflashattention", "--usecuda",
+           "--sdclipdevice", "main",   # 文本编码器上 GPU（默认 CPU 时每次请求多 ~120s）
            "--host", "0.0.0.0", "--port", "5001", "--threads", "4"]
     with open(f"{W}/server.log", "wb") as lf:
         subprocess.Popen(cmd, cwd=W, stdout=lf, stderr=subprocess.STDOUT,
