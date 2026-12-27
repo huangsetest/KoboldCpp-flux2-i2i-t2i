@@ -106,6 +106,8 @@ colab --auth=adc stop -s flux        # 必须 stop，空闲实例照样烧计算
 | `colab --auth=adc` 报 401 | OAuth2 模式带 `token_usage=remote`，Google 只发基础 scope | 自建 PKCE（scope 含 `cloud-platform` + `colaboratory`），同意页必须点 **"Select all"**，否则仍只有基础 scope |
 | 授权时反复要求手机确认 | Google 账号级 2FA | 该账号一旦在设备上确认过一次，之后就免验证 |
 | `exec` 30 秒就超时 | 默认超时 | 加 `--timeout 900` |
+| Colab 里 `curl raw.githubusercontent.com` 下到 XML 错误页 | Colab 出口对该域名返回 XML，非 Python 源码 | 改用 `https://github.com/<owner>/<repo>/raw/main/<path>` 或 `https://cdn.jsdelivr.net/gh/<owner>/<repo>@main/<path>` |
+| 新请求 139–162 s、显存停在 2753 MiB | 旧 `--sdclipdevice CPU` 进程占着 5001，新服务因 `no socket could bind` 没起来 | `pkill -9 -f -i "[k]oboldcpp"` → `nvidia-smi` 确认为 0 → 重启带 `--usecuda --sdclipdevice main` |
 
 
 ## ⚡ 最重要的一条：文本编码器必须上 GPU（--sdclipdevice main）
@@ -125,16 +127,43 @@ KoboldCpp 的 SD 模式里，**文本编码器（sdllm = Qwen3 GGUF）默认跑�
 - 图形界面：Image Gen 页把 CLIP 的设备从 CPU 改成 GPU。
 - `start_server.py` 已自动探测版本：新版传 `--sdclipdevice main`，旧版回退 `--sdclipgpu --sdclipdevice 0`。
 
-实测（T4, FLUX.2 klein Q4_K_M）：
+实测（Colab T4 15GB, KoboldCpp v1.127.1 Linux, FLUX.2 klein Q4_K_M, 4 步 cfg 1.0）：
 
-| 项目 | 文本编码器在 CPU | 在 GPU（--sdclipdevice main） |
+| 项目 | `--sdclipdevice CPU` | `--sdclipdevice main`（GPU） |
 | --- | --- | --- |
-| 参考脸 512² | 269 s / 128 s | **4.5 s** |
-| 16 格 i2i 每格 | 131 s | **10.4 s** |
-| 全套 16 格 + 拼图 | ~35 min | **198 s（3.3 min）** |
-| 显存占用 | 2.75 GB | 5.02 GB |
+| 512² 新 prompt | 161.54 s / 138.88 s | **4.12 s / 4.40 s** |
+| 1024² 新 prompt | — | **19.58 s** |
+| 启动后显存 | 2753 MiB | **4861 MiB**（+2.1GB = Qwen3-4B CLIP） |
+| 请求峰值显存 | 8165 / 4571 MiB | 512² 6841 MiB / 1024² 6231 MiB |
 
-验证方法：看启动日志配置里 `sdclipdevice=main`（或 `nvidia-smi` 显存涨了 ~2.3GB）。
+历史旧参数（`--sdclipgpu --sdclipdevice 0`）实测：参考脸 512² 4.5 s、16 格 i2i 每格 10.4 s、全套 16 格 + 拼图 198 s（3.3 min），显存 5.02 GB。
+
+**分阶段耗时**（`scripts/colab_phase_bench.py`，差分估算：新 prompt vs 同 prompt 缓存 = 编码；steps 4 vs 1 = 单步采样；余量 = VAE+固定开销）：
+
+| 尺寸 | 新 prompt 总耗时 | 缓存总耗时 | 提示词编码 | 单步采样 | VAE+固定 |
+| --- | --- | --- | --- | --- | --- |
+| 512² | 4.12 / 4.40 s | 3.96 / 4.13 s | **0.16 / 0.27 s** | 0.73 / 0.82 s | 1.03 / 0.85 s |
+| 1024² | 19.58 s | 19.66 s | ≈0 s（噪声内） | 3.20 s | 6.87 s |
+
+> KoboldCpp 日志**不逐阶段打印 backend 计时**，上表是差分估算；日志中独立的采样证据为
+> `Generating Image (4 steps) | 4/4 - 1.24it/s`（512²）与 `49/49 - 7.58it/s`（1024²）。
+
+**验证参数是否真生效（别只看启动命令）**：
+
+```bash
+!pkill -9 -f -i "[k]oboldcpp"; sleep 3; nvidia-smi   # 显存必须接近 0，先排除旧服务占 5001
+!ps aux | grep -i [k]obold                            # 确认只有新进程，且带 --usecuda --sdclipdevice main
+!grep -iE "sdclipdevice|koboldcpp_cublas|ggml_cuda_init|Device 0|Load Image Model OK" /content/flux/server.log
+```
+
+日志里 `sdclipdevice=-1` **就是** main GPU（help 原文：`-1 or 'main' for the main GPU`），
+`sdclipgpu=False` 是旧开关、新版不看它；配合 `koboldcpp_cublas.so` + `Device 0: Tesla T4`
++ 显存从 2.75GB 涨到 4.86GB，方可确认文本编码器在 CUDA0。
+若显存停在 2753 MiB 且新 prompt ~140 s，几乎一定是旧进程占着 5001、新参数没起来
+（server.log 会出现 `Cannot start the server: no socket could bind.`）。
+
+⚠️ **首次请求可能有一次 ~40 s 预热**（首次 CUDA kernel/缓存初始化），不是配置失败：
+同一进程后续请求稳定 4.1 s。判定要看连续 2–3 次请求，而不是只看第一张。
 
 ### 显存不够怎么办（6GB 卡）
 
